@@ -149,8 +149,7 @@ class Store:
             assert self.code_cipher is not None
             assert order is not None
             ciphertext = order['access_code_ciphertext']
-            if not ciphertext:
-                return None
+            assert ciphertext is not None
             code = self.code_cipher.decrypt(order['id'], order['access_generation'], ciphertext)
             return code if code and verify_password(code, order['access_code_hash']) else None
 

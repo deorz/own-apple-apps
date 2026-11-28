@@ -3,7 +3,7 @@ name = "own-apple-apps"
 version = "0.1.0"
 description = "Own Apple Apps: single-order access, Apple sign-in, IPA publication and OTA"
 requires-python = ">=3.13"
-dependencies = ["httpx>=0.28.1"]
+dependencies = ["httpx>=0.28.1", "cryptography>=50.0.2"]
 
 [dependency-groups]
 dev = [
