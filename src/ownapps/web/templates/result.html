@@ -1,0 +1,1 @@
+{% extends 'base.html' %}{% block content %}<section class="library-heading"><p class="eyebrow">СООБЩЕНИЕ ОБ УСТАНОВКЕ</p><h1>{{ item.title }}</h1></section><section class="panel feedback-standalone">{% include '_result_form.html' %}<a href="/orders/{{ order.id }}">Вернуться к приложениям</a></section>{% endblock %}

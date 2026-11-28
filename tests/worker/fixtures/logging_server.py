@@ -10,10 +10,12 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'src'))
 
 import uvicorn  # noqa: E402
 
+from ownapps.infra.security import hash_password  # noqa: E402
+from ownapps.web.app import Settings, create_app  # noqa: E402
 from ownapps_worker.api import create_worker  # noqa: E402
 
 
@@ -28,9 +30,6 @@ def main():
         listener.listen(32)
         port = listener.getsockname()[1]
         if sys.argv[1] == 'app':
-            from app import Settings, create_app
-            from security import hash_password
-
             app = create_app(
                 Settings(
                     str(Path(directory) / 'site.db'),

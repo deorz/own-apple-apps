@@ -1,0 +1,2 @@
+<div class="live-status" aria-live="polite"><p data-live-message>{{ live.message }}</p><button type="button" data-live-retry hidden>Проверить связь</button><a data-live-open hidden href="{{ '/operator' if request.url.path.startswith('/operator') else '/orders/' ~ order.id }}">Открыть обновлённую страницу</a></div>
+<noscript><p><a href="{{ '/operator' if request.url.path.startswith('/operator') else '/orders/' ~ order.id }}">Обновить статус</a></p></noscript>

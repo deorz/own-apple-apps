@@ -1,0 +1,33 @@
+{% extends 'base.html' %}{% block content %}
+<section class="library-heading"><p class="eyebrow">ПЕРСОНАЛЬНЫЙ ЗАКАЗ</p><h1>{{ 'Ваши' if order.state == 'published' else 'Восстановим' }} <em>приложения</em></h1><p class="intro">{{ 'Откройте эту страницу в Safari на iPhone.' if order.state == 'published' else 'Войдите в Apple Account, которому принадлежит нужное приложение.' }}</p></section>
+<section class="panel library-panel" data-live-page data-poll-seconds="{{ 30 if order and order.state == 'published' else 5 }}" data-updates-url="/orders/{{ order.id }}/updates" data-page-url="/orders/{{ order.id }}" data-version="{{ live.version }}"><h2>{{ 'Готово к установке' if order.state == 'published' else 'Подготовка приложения' }}</h2><p>Доступ до {{ (order.expires_at or order.draft_expires_at)|utc }}.</p>
+{% include '_live_status.html' %}
+{% if order.state == 'preparing' %}
+{% if order.auth_state in ('none','failed','cancelled','timed_out','interrupted','reauth_required','expired','removed') %}
+{% if order.auth_state != 'none' %}<p role="alert" class="notice">Вход не завершён. Новая попытка начнётся только после вашего нажатия.{% if order.error_code %} {{ order.error_code|error_label }}.{% endif %}</p>{% endif %}
+<form class="app-form" data-preserve-draft method="post" action="/orders/{{ order.id }}/apple-auth" autocomplete="on" data-submit-label="Начинаем вход…"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="operation_id" value="{{ operation_id }}"><label for="apple-account">Apple Account</label><input id="apple-account" type="text" name="account" required maxlength="320" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Email или телефон"><label for="apple-password">Пароль</label><input id="apple-password" type="password" name="password" required autocomplete="current-password" aria-describedby="apple-auth-help"><p class="help-text" id="apple-auth-help">Данные используются только для получения принадлежащего вам приложения. После закрытия заказа или окончания срока входа эти данные будут удалены.</p><button class="primary-button" type="submit">Войти в Apple Account</button><p class="submit-status" role="status" aria-live="polite" hidden></p></form>
+{% elif order.auth_state == 'waiting_2fa' %}
+<h3>Введите код подтверждения</h3><p id="apple-code-help">Подтвердите вход на доверенном устройстве и введите шестизначный код. Код действует здесь не более 5 минут.</p><form class="app-form" data-preserve-draft method="post" action="/orders/{{ order.id }}/apple-auth/{{ order.auth_operation_id }}/code" data-submit-label="Проверяем код…"><input type="hidden" name="csrf" value="{{ csrf }}"><label for="apple-code">Код подтверждения</label><input id="apple-code" type="text" name="code" aria-describedby="apple-code-help" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="one-time-code" required><button class="primary-button" type="submit">Подтвердить</button><p class="submit-status" role="status" aria-live="polite" hidden></p></form>
+{% elif order.auth_state == 'cancelling' %}<p role="status">Отменяем вход и удаляем данные. Страница обновится автоматически.</p>
+{% elif order.auth_state == 'authenticated' %}<p class="notice">Вход подтверждён. Исполнитель скачает приложения и откроет доступ к установке. Страница обновится, когда приложения будут готовы.</p>
+{% else %}<p role="status">{{ 'Проверяем, завершился ли вход. Страница обновится автоматически.' if order.error_code == 'worker_unavailable' else 'Запрос принят. Ждём ответа Apple. Это может занять несколько минут. Когда понадобится код подтверждения, поле появится автоматически.' }}</p>{% endif %}
+{% if order.auth_state in ('starting','waiting_2fa','verifying','unknown') %}<form method="post" action="/orders/{{ order.id }}/apple-auth/{{ order.auth_operation_id }}/cancel" data-submit-label="Отменяем вход…"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Отменить попытку</button></form>{% endif %}
+
+{% else %}
+
+<div class="application-grid">
+{% for item in applications %}{% set saved = results.get(item.id) %}
+<article class="application-card app-tile">
+<div class="app-heading"><div class="app-icon" aria-hidden="true"><span>{{ (item.title or 'Приложение')[:1]|upper }}</span><img src="/orders/{{ order.id }}/applications/{{ item.id }}/icon" alt="" loading="lazy" width="64" height="64"></div><h3>{{ item.title }}</h3></div>
+<p class="app-version">Версия {{ item.version }}<br>iOS {{ item.minimum_ios }} и новее</p>
+{% if item.install_url %}<a class="primary-button install-button" href="{{ item.install_url }}">Установить</a>{% endif %}
+{% if saved %}<p role="status" class="saved-result{% if saved.result == 'failed' %} result-failed{% endif %}"><strong>Результат сохранён</strong><br>{{ saved.result|state_label }}{% if saved.result == 'failed' and saved.error_code %} · {{ saved.error_code|error_label }}{% endif %}</p>{% endif %}
+<a class="feedback-link" href="/orders/{{ order.id }}/applications/{{ item.id }}/result" data-feedback-open="feedback-{{ item.id }}">{{ 'Изменить сообщение' if saved else 'Сообщить об установке' }}</a>
+</article>{% endfor %}</div>
+{% for item in applications %}{% set saved = results.get(item.id) %}
+<section class="feedback-panel" id="feedback-{{ item.id }}" data-feedback-panel hidden aria-labelledby="feedback-title-{{ item.id }}">
+<h3 id="feedback-title-{{ item.id }}" tabindex="-1">Установка: {{ item.title }}</h3>
+{% include '_result_form.html' %}<button type="button" data-feedback-close>Закрыть форму</button>
+</section>{% endfor %}
+<details class="installation-help"><summary>Как установить приложения</summary><ol class="installation-steps"><li>Откройте эту страницу в Safari на iPhone.</li><li>Нажмите «Установить» и подтвердите установку. Дождитесь значка приложения на домашнем экране.</li><li>Откройте приложение и расскажите об установке через ссылку в карточке. Если iPhone запросит Apple Account, используйте аккаунт, с которого скачали приложение.</li></ol></details>
+{% endif %}</section><form method="post" action="/logout" class="logout-form" data-submit-label="Выходим из заказа…"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Выйти из заказа</button></form>{% endblock %}

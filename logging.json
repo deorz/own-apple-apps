@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "disable_existing_loggers": true,
+  "filters": {
+    "safe_events": {"()": "ownapps.services.audit.SafeEventFilter"}
+  },
+  "formatters": {
+    "safe_events": {"format": "%(asctime)s %(levelname)s %(message)s"}
+  },
+  "handlers": {
+    "safe_console": {
+      "class": "logging.StreamHandler",
+      "stream": "ext://sys.stderr",
+      "formatter": "safe_events",
+      "filters": ["safe_events"]
+    }
+  },
+  "root": {"handlers": ["safe_console"], "level": "WARNING"},
+  "loggers": {
+    "uvicorn": {"handlers": ["safe_console"], "level": "INFO", "propagate": false},
+    "uvicorn.error": {"handlers": [], "level": "INFO", "propagate": true},
+    "uvicorn.access": {"handlers": [], "level": "CRITICAL", "propagate": false},
+    "uvicorn.asgi": {"handlers": [], "level": "WARNING", "propagate": true}
+  }
+}

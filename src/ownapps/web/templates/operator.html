@@ -1,0 +1,40 @@
+{% extends 'base.html' %}{% block content %}
+<section class="library-heading"><p class="eyebrow">ПАНЕЛЬ ИСПОЛНИТЕЛЯ</p><h1>Текущий <em>заказ</em></h1></section>
+<section class="panel" data-live-page data-poll-seconds="{{ 30 if order and order.state == 'published' else 5 }}" data-updates-url="/operator/updates" data-page-url="/operator" data-version="{{ live.version }}">
+{% include '_live_status.html' %}
+{% if order %}
+<h2>{{ 'Заказ опубликован' if order.state == 'published' else 'Заказ в работе' }}</h2>
+{% if order.state in ('preparing','published') %}
+<section class="order-access"><h3>Доступ клиента</h3><p class="field-caption">Ссылка на заказ</p><div class="copy-row"><a id="operator-order-url" href="{{ order_url }}">{{ order_url }}</a>{% with copy_target='operator-order-url', copy_label='Скопировать ссылку на заказ', copy_success='Ссылка скопирована' %}{% include '_copy_button.html' %}{% endwith %}</div><p role="status" data-copy-status aria-live="polite"></p>
+{% if code_recoverable %}<form method="post" action="/operator/orders/{{ order.id }}/access-code/reveal" data-submit-label="Открываем код…"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Показать код заказа</button></form>
+{% else %}<p>Код этого заказа не сохранён для повторного показа.</p>{% endif %}
+{% if code_management_enabled %}<details class="code-rotation"><summary>Выдать новый код заказа</summary><p>Старый код и прежние ссылки установки перестанут работать. Клиенту нужно будет войти заново. Срок заказа, вход в Apple Account и файлы приложений сохранятся.</p><form method="post" action="/operator/orders/{{ order.id }}/access-code/rotate" data-submit-label="Создаём новый код…"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="access_generation" value="{{ order.access_generation }}"><button>Выдать новый код</button></form></details>{% endif %}
+</section>
+{% endif %}
+<dl><dt>Заказ</dt><dd>{{ order.id }}</dd><dt>Статус</dt><dd>{{ order.state|state_label }}</dd><dt>Apple Account</dt><dd>{{ order.auth_state|state_label }}</dd><dt>Создан</dt><dd>{{ order.created_at|utc }}</dd><dt>Доступ до</dt><dd>{{ (order.expires_at or order.draft_expires_at)|utc }}</dd>{% if order.state in ('closed','expired') or order.cleanup_state == 'error' %}<dt>Удаление данных</dt><dd>{{ order.cleanup_state|state_label }}</dd>{% endif %}</dl>
+{% if order.error_code %}<p role="alert" class="notice">Не удалось завершить действие: {{ order.error_code|error_label }}. Статус проверяется автоматически.</p>{% endif %}
+
+{% if order.state == 'preparing' %}
+<section class="app-chooser" data-app-chooser><h3>Выберите приложение</h3>
+<label for="app-search">Поиск по названию</label><input id="app-search" type="search" data-app-search placeholder="Например, Авито" autocomplete="off">
+<form method="post" action="/operator/orders/{{ order.id }}/applications" data-submit-label="Добавляем приложение…"><input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="known-app-list">{% for category, entries in known_apps|groupby('category') %}<fieldset data-app-category><legend>{{ category }}</legend>{% for entry in entries %}<label class="known-app" data-known-app data-search="{{ entry.title }} {{ entry.id }} {{ entry.aliases|join(' ') }}"><input type="radio" name="app_store_id" value="{{ entry.id }}" required><span>{{ entry.title }}<small>ID {{ entry.id }}</small></span></label>{% endfor %}</fieldset>{% endfor %}</div>
+<p data-app-empty hidden>Приложение не найдено. Введите его ID или ссылку ниже.</p><button class="primary-button">Добавить выбранное приложение</button></form>
+<p>Справочник помогает выбрать приложение. Скачать его можно, если оно доступно в Apple Account клиента.</p>
+</section><details><summary>Ввести ID или ссылку вручную</summary><form method="post" action="/operator/orders/{{ order.id }}/applications" data-submit-label="Добавляем приложение…"><input type="hidden" name="csrf" value="{{ csrf }}"><label>App Store ID или ссылка<input name="app_store_id" required maxlength="500" placeholder="417281773 или https://apps.apple.com/…/id417281773"></label><button>Добавить приложение</button></form></details>
+{% endif %}
+{% for item in applications %}
+<article class="application-card"><div class="app-heading"><div class="app-icon" aria-hidden="true"><span>{{ (item.title or 'Приложение')[:1]|upper }}</span>{% if item.state in ('verified','published') %}<img src="/orders/{{ order.id }}/applications/{{ item.id }}/icon" alt="" loading="lazy" width="64" height="64">{% endif %}</div><h3>{{ item.title or item.app_store_id|known_title }}</h3></div><p>Статус: {{ item.state|state_label }}{% if item.error_code %} · {{ item.error_code|error_label }}{% endif %}</p>
+{% if item.sha256 %}<details><summary>Сведения о файле</summary><dl><dt>App Store ID</dt><dd>{{ item.app_store_id }}</dd><dt>Bundle ID</dt><dd>{{ item.bundle_id }}</dd><dt>Версия / сборка</dt><dd>{{ item.version }} / {{ item.build }}</dd><dt>Минимальная iOS</dt><dd>{{ item.minimum_ios }}</dd><dt>Размер</dt><dd>{{ item.size }} байт</dd><dt>SHA-256</dt><dd class="checksum">{{ item.sha256 }}</dd><dt>Проверен</dt><dd>{{ item.verified_at|utc }}</dd></dl></details>{% endif %}
+{% if order.state == 'preparing' %}<div class="actions">
+{% if item.state in ('selected','failed') and order.auth_state == 'authenticated' %}<form method="post" action="/operator/orders/{{ order.id }}/applications/{{ item.id }}/download" data-submit-label="Скачиваем и проверяем…"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Скачать и проверить</button></form>{% endif %}
+{% if item.state not in ('downloading','verifying') %}<form method="post" action="/operator/orders/{{ order.id }}/applications/{{ item.id }}/remove" data-submit-label="Убираем приложение…"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Убрать из выбора</button></form>{% endif %}
+</div>{% endif %}</article>
+{% endfor %}
+{% if order.state == 'preparing' and applications and applications|selectattr('state','equalto','verified')|list|length == applications|length %}
+<form method="post" action="/operator/orders/{{ order.id }}/publish" data-submit-label="Готовим доступ…"><input type="hidden" name="csrf" value="{{ csrf }}"><p>После публикации нельзя добавить или убрать приложения. Ссылка будет работать 7 дней.</p><button class="primary-button">Открыть доступ на 7 дней</button></form>{% endif %}
+{% for result in results %}{% set reported_app = applications|selectattr('id','equalto',result.application_id)|first %}<p><strong>Установка: {{ (reported_app.title or reported_app.app_store_id|known_title) if reported_app else 'Приложение' }}</strong><br>{{ result.result|state_label }} · {{ result.model }} · iOS {{ result.ios }}{% if result.result == 'failed' and result.error_code %} · {{ result.error_code|error_label }}{% endif %}<br>{{ result.recorded_at|utc }}</p>{% endfor %}
+{% if order.state in ('preparing','published') %}<form method="post" action="/operator/orders/{{ order.id }}/close" data-submit-label="Закрываем заказ…"><input type="hidden" name="csrf" value="{{ csrf }}"><p>Ссылки перестанут работать. Сервис удалит файлы приложений и данные входа этого заказа. Установленные приложения останутся на iPhone.</p><button>Закрыть и очистить заказ</button></form>
+{% else %}<form method="post" action="/operator/orders/{{ order.id }}/cleanup" data-submit-label="Удаляем данные…"><input type="hidden" name="csrf" value="{{ csrf }}"><p>После удаления данных можно будет создать новый заказ.</p><button>Повторить очистку</button></form>{% endif %}
+{% else %}<h2>Создайте заказ</h2><p>Неопубликованный заказ доступен 24 часа. Клиент сможет открыть его по ссылке и коду.</p><form method="post" action="/operator/orders" data-submit-label="Создаём заказ…"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="primary-button">Создать заказ <span aria-hidden="true">↗</span></button></form>{% endif %}
+</section><form method="post" action="/operator/logout" class="logout-form" data-submit-label="Выходим из панели…"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Выйти из панели</button></form>{% endblock %}

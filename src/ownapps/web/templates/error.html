@@ -1,0 +1,4 @@
+{% extends 'base.html' %}{% block content %}
+<section class="library-heading"><p class="eyebrow">НУЖНО ВНИМАНИЕ</p><h1>{{ heading }}</h1></section>
+<section class="panel"><p role="alert">{{ message }}</p><a class="primary-button" href="{{ back }}">{{ back_label }}</a></section>
+{% endblock %}
