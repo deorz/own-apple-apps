@@ -1,0 +1,10 @@
+.DS_Store
+.venv/
+__pycache__/
+*.pyc
+.runtime/
+.secrets/
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+dist/
