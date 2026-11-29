@@ -1,17 +1,19 @@
+"""Worker HTTP API over a real Coordinator with a scripted runner (no Apple calls)."""
+
 import queue
-import tempfile
 import time
-import unittest
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
-from test_ipa import make_ipa
 
 from ownapps_worker.api import create_worker
 from ownapps_worker.runner import WorkerFailure
 from ownapps_worker.service import Conflict, Coordinator
+from tests.worker.test_ipa import make_ipa
 
 
 def uid():
@@ -53,210 +55,215 @@ class ScriptedRunner:
             on_event('downloaded')
 
 
-class WorkerTests(unittest.TestCase):
-    def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.root = Path(self.temporary.name)
-        self.runner = ScriptedRunner()
-        self.worker = Coordinator(self.root / 'data', self.root / 'published', self.runner)
-        self.order = uid()
-        self.generation = 0
+@pytest.fixture
+def env(tmp_path: Path):
+    root = tmp_path
+    runner = ScriptedRunner()
+    worker = Coordinator(root / 'data', root / 'published', runner)
+    env = SimpleNamespace(root=root, runner=runner, worker=worker, order=uid(), generation=0)
+    yield env
+    env.worker.close()
 
-    def tearDown(self):
-        self.worker.close()
-        self.temporary.cleanup()
 
-    def request(self, **fields):
-        self.generation += 1
-        return {'order_id': self.order, 'operation_id': uid(), 'generation': self.generation, **fields}
+def request(env, **fields):
+    env.generation += 1
+    return {'order_id': env.order, 'operation_id': uid(), 'generation': env.generation, **fields}
 
-    def wait(self, expected):
-        until = time.monotonic() + 3
-        while time.monotonic() < until:
-            result = self.worker.call('status', {'order_id': self.order})
-            if result['state'] in expected:
-                return result
-            time.sleep(0.01)
-        self.fail(f'state did not reach {expected}: {result}')
 
-    def login(self):
-        request = self.request(account='owner@example.test', password='  password with spaces  ')
-        self.worker.call('login', request)
-        self.wait({'awaiting_2fa'})
-        self.worker.call('code', {**request, 'code': '001234'})
-        self.wait({'authenticated'})
-        self.worker.thread.join(1)
-        return request
+def wait(env, expected):
+    until = time.monotonic() + 3
+    result = None
+    while time.monotonic() < until:
+        result = env.worker.call('status', {'order_id': env.order})
+        if result['state'] in expected:
+            return result
+        time.sleep(0.01)
+    pytest.fail(f'state did not reach {expected}: {result}')
 
-    def test_login_generation_idempotency_password_and_secret_free_metadata(self):
-        request = self.request(account='owner@example.test', password='  password with spaces  ')
-        self.worker.call('login', request)
-        self.wait({'awaiting_2fa'})
-        self.worker.call('login', request)
-        self.assertEqual(self.runner.calls, 1)
-        with self.assertRaises(Conflict):
-            self.worker.call('code', {**request, 'operation_id': uid(), 'code': '001234'})
-        self.worker.call('code', {**request, 'code': '001234'})
-        self.wait({'authenticated'})
-        self.assertEqual(self.runner.password, '  password with spaces  ')
-        persisted = (self.root / 'data/state.json').read_text()
-        self.assertNotIn('owner@example', persisted)
-        self.assertNotIn('password with', persisted)
-        self.assertNotIn('001234', persisted)
 
-    def test_wrong_code_cancel_and_explicit_retry(self):
-        request = self.request(account='+79991234567', password='secret')
-        self.worker.call('login', request)
-        self.wait({'awaiting_2fa'})
-        self.worker.call('code', {**request, 'code': '999999'})
-        self.wait({'failed'})
-        self.worker.thread.join(1)
-        self.assertEqual(self.runner.calls, 1)
-        self.assertFalse((self.root / f'data/orders/{self.order}/auth').exists())
-        retry = self.request(account='+79991234567', password='new secret')
-        self.worker.call('login', retry)
-        self.wait({'awaiting_2fa'})
-        self.worker.call('cancel', retry)
-        self.assertEqual(self.wait({'cancelled'})['error_code'], 'cancelled')
+def login(env):
+    req = request(env, account='owner@example.test', password='  password with spaces  ')
+    env.worker.call('login', req)
+    wait(env, {'awaiting_2fa'})
+    env.worker.call('code', {**req, 'code': '001234'})
+    wait(env, {'authenticated'})
+    env.worker.thread.join(1)
+    return req
 
-    def test_cancel_completed_login_removes_auth_and_cannot_cancel_next_generation(self):
-        request = self.login()
-        result = self.worker.call('cancel', request)
-        self.assertEqual(result['state'], 'cancelled')
-        self.assertIsNone(result['auth_expires_at'])
-        self.assertFalse((self.root / f'data/orders/{self.order}/auth').exists())
-        self.assertEqual(self.worker.call('cancel', request)['state'], 'cancelled')
-        self.login()
-        with self.assertRaises(Conflict):
-            self.worker.call('cancel', request)
-        self.assertEqual(self.worker.call('status', {'order_id': self.order})['state'], 'authenticated')
 
-    def test_cancel_before_login_delivery_fences_late_submission(self):
-        request = self.request(account='owner@example.test', password='secret', kind='login')
-        result = self.worker.call('cancel', request)
-        self.assertEqual(result['state'], 'cancelled')
-        self.assertEqual(self.worker.call('login', request)['state'], 'cancelled')
-        self.assertEqual(self.runner.calls, 0)
+def test_login_generation_idempotency_password_and_secret_free_metadata(env):
+    req = request(env, account='owner@example.test', password='  password with spaces  ')
+    env.worker.call('login', req)
+    wait(env, {'awaiting_2fa'})
+    env.worker.call('login', req)
+    assert env.runner.calls == 1
+    with pytest.raises(Conflict):
+        env.worker.call('code', {**req, 'operation_id': uid(), 'code': '001234'})
+    env.worker.call('code', {**req, 'code': '001234'})
+    wait(env, {'authenticated'})
+    assert env.runner.password == '  password with spaces  '
+    persisted = (env.root / 'data/state.json').read_text()
+    assert 'owner@example' not in persisted
+    assert 'password with' not in persisted
+    assert '001234' not in persisted
 
-    def test_verified_download_publication_cleanup_and_closed_order_fence(self):
-        old_login = self.login()
-        app = uid()
-        request = self.request(application_id=app, app_store_id=123)
-        with patch(
-            'ownapps_worker.service.shutil.disk_usage', return_value=type('Disk', (), {'free': 100 * 1024**3})()
-        ):
-            self.worker.call('download', request)
-        result = self.wait({'verified'})
-        self.worker.thread.join(1)
-        metadata = result['applications'][0]
-        self.worker.call('prepare', self.request(applications=[metadata]))
-        self.wait({'prepared'})
-        self.worker.thread.join(1)
-        self.assertTrue((self.root / f'published/{self.order}/{app}.ipa').exists())
-        cleanup = self.request()
-        self.assertEqual(self.worker.call('cleanup', cleanup)['state'], 'cleaned')
-        self.assertFalse((self.root / f'data/orders/{self.order}').exists())
-        self.assertFalse((self.root / f'published/{self.order}').exists())
-        with self.assertRaises(Conflict):
-            self.worker.call('login', old_login)
-        self.assertEqual(self.worker.call('cleanup', cleanup)['state'], 'cleaned')
-        self.order = uid()
-        self.login()
 
-    def test_cleanup_failure_retains_fence_and_retry_really_deletes(self):
-        self.login()
-        cleanup = self.request()
-        with patch.object(self.worker, '_remove', side_effect=OSError('cannot delete')):
-            self.assertEqual(self.worker.call('cleanup', cleanup)['state'], 'unknown')
-        self.assertEqual(self.worker.call('status', {'order_id': self.order})['state'], 'unknown')
-        self.assertEqual(self.worker.call('cleanup', cleanup)['state'], 'cleaned')
-        self.assertFalse((self.root / f'data/orders/{self.order}').exists())
+def test_wrong_code_cancel_and_explicit_retry(env):
+    req = request(env, account='+79991234567', password='secret')
+    env.worker.call('login', req)
+    wait(env, {'awaiting_2fa'})
+    env.worker.call('code', {**req, 'code': '999999'})
+    wait(env, {'failed'})
+    env.worker.thread.join(1)
+    assert env.runner.calls == 1
+    assert not (env.root / f'data/orders/{env.order}/auth').exists()
+    retry = request(env, account='+79991234567', password='new secret')
+    env.worker.call('login', retry)
+    wait(env, {'awaiting_2fa'})
+    env.worker.call('cancel', retry)
+    assert wait(env, {'cancelled'})['error_code'] == 'cancelled'
 
-    def test_restart_during_failed_cleanup_never_revalidates_closed_account(self):
-        self.login()
-        cleanup = self.request()
-        with patch.object(self.worker, '_remove', side_effect=OSError('cannot delete')):
-            self.worker.call('cleanup', cleanup)
-        self.worker.close()
-        before = self.runner.calls
-        self.worker = Coordinator(self.root / 'data', self.root / 'published', self.runner)
-        self.assertEqual(self.runner.calls, before)
-        self.assertEqual(self.worker.call('status', {'order_id': self.order})['state'], 'unknown')
-        self.assertEqual(self.worker.call('cleanup', cleanup)['state'], 'cleaned')
 
-    def test_restart_does_not_trust_saved_authorization(self):
-        self.login()
-        self.worker.close()
-        self.runner.fail_check = True
-        self.worker = Coordinator(self.root / 'data', self.root / 'published', self.runner)
-        result = self.wait({'failed'})
-        self.assertEqual(result['error_code'], 'auth_required')
-        self.assertIsNone(result['auth_expires_at'])
+def test_cancel_completed_login_removes_auth_and_cannot_cancel_next_generation(env):
+    req = login(env)
+    result = env.worker.call('cancel', req)
+    assert result['state'] == 'cancelled'
+    assert result['auth_expires_at'] is None
+    assert not (env.root / f'data/orders/{env.order}/auth').exists()
+    assert env.worker.call('cancel', req)['state'] == 'cancelled'
+    login(env)
+    with pytest.raises(Conflict):
+        env.worker.call('cancel', req)
+    assert env.worker.call('status', {'order_id': env.order})['state'] == 'authenticated'
 
-    def test_cached_download_rebind_and_publication_exact_selection(self):
-        self.login()
-        first, second = uid(), uid()
-        with patch(
-            'ownapps_worker.service.shutil.disk_usage', return_value=type('Disk', (), {'free': 100 * 1024**3})()
-        ):
-            self.worker.call('download', self.request(application_id=first, app_store_id=123))
-            self.wait({'verified'})
-            self.worker.thread.join(1)
-            before = self.runner.calls
-            result = self.worker.call('download', self.request(application_id=second, app_store_id=123))
-        self.assertEqual(before, self.runner.calls)
-        selected = next(app for app in result['applications'] if app['id'] == second)
-        publication = self.request(applications=[selected])
-        result = self.worker.call('prepare', publication)
-        result = self.wait({'prepared'})
-        self.worker.thread.join(1)
-        self.assertEqual([app['id'] for app in result['applications']], [second])
-        self.assertEqual([app['id'] for app in self.worker.call('status', publication)['applications']], [second])
 
-    def test_auth_cleanup_preserves_verified_and_published_files(self):
-        self.login()
-        app = uid()
-        with patch(
-            'ownapps_worker.service.shutil.disk_usage', return_value=type('Disk', (), {'free': 100 * 1024**3})()
-        ):
-            self.worker.call('download', self.request(application_id=app, app_store_id=123))
-        result = self.wait({'verified'})
-        self.worker.thread.join(1)
-        self.worker.call('prepare', self.request(applications=result['applications']))
-        self.wait({'prepared'})
-        self.worker.thread.join(1)
-        request = self.request()
-        self.assertEqual(self.worker.call('auth_cleanup', request)['state'], 'auth_required')
-        self.assertEqual(self.worker.call('auth_cleanup', request)['state'], 'auth_required')
-        self.assertTrue((self.root / f'published/{self.order}/{app}.ipa').exists())
-        self.assertFalse((self.root / f'data/orders/{self.order}/auth').exists())
+def test_cancel_before_login_delivery_fences_late_submission(env):
+    req = request(env, account='owner@example.test', password='secret', kind='login')
+    result = env.worker.call('cancel', req)
+    assert result['state'] == 'cancelled'
+    assert env.worker.call('login', req)['state'] == 'cancelled'
+    assert env.runner.calls == 0
 
-    def test_completed_tombstones_pruned_after_30_days_pending_kept(self):
-        self.login()
-        self.worker.call('cleanup', self.request())
-        pending = uid()
-        self.worker.data['closed'][pending] = {'complete': False, 'closed_at': 0, 'generation': 1}
-        self.worker.clock = lambda: time.time() + 31 * 86400
-        with self.worker.lock:
-            self.worker._prune()
-        self.assertNotIn(self.order, self.worker.data['closed'])
-        self.assertIn(pending, self.worker.data['closed'])
 
-    def test_private_api_rejects_missing_auth_and_oversized_input(self):
-        with TestClient(create_worker(self.worker, 't' * 32)) as client:
-            self.assertEqual(client.post('/v1/status', json={'order_id': self.order}).status_code, 401)
-            headers = {'Authorization': 'Bearer ' + 't' * 32}
-            self.assertEqual(client.post('/v1/status', headers=headers, content='x' * 16385).status_code, 413)
-            self.assertEqual(
-                client.post('/v1/status', headers=headers, json={'order_id': self.order}).json()['state'], 'idle'
-            )
+def test_verified_download_publication_cleanup_and_closed_order_fence(env):
+    old_login = login(env)
+    app = uid()
+    req = request(env, application_id=app, app_store_id=123)
+    with patch('ownapps_worker.service.shutil.disk_usage', return_value=type('Disk', (), {'free': 100 * 1024**3})()):
+        env.worker.call('download', req)
+    result = wait(env, {'verified'})
+    env.worker.thread.join(1)
+    metadata = result['applications'][0]
+    env.worker.call('prepare', request(env, applications=[metadata]))
+    wait(env, {'prepared'})
+    env.worker.thread.join(1)
+    assert (env.root / f'published/{env.order}/{app}.ipa').exists()
+    cleanup = request(env)
+    assert env.worker.call('cleanup', cleanup)['state'] == 'cleaned'
+    assert not (env.root / f'data/orders/{env.order}').exists()
+    assert not (env.root / f'published/{env.order}').exists()
+    with pytest.raises(Conflict):
+        env.worker.call('login', old_login)
+    assert env.worker.call('cleanup', cleanup)['state'] == 'cleaned'
+    env.order = uid()
+    login(env)
 
-    def test_deadline_with_fake_clock(self):
-        now = [1000.0]
-        self.worker.close()
-        self.worker = Coordinator(self.root / 'data', self.root / 'published', self.runner, clock=lambda: now[0])
-        request = self.request(account='person@example.test', password='secret', deadline=1010)
-        self.worker.call('login', request)
-        self.wait({'awaiting_2fa'})
-        now[0] = 1011
-        self.assertEqual(self.wait({'failed'})['error_code'], 'timed_out')
+
+def test_cleanup_failure_retains_fence_and_retry_really_deletes(env):
+    login(env)
+    cleanup = request(env)
+    with patch.object(env.worker, '_remove', side_effect=OSError('cannot delete')):
+        assert env.worker.call('cleanup', cleanup)['state'] == 'unknown'
+    assert env.worker.call('status', {'order_id': env.order})['state'] == 'unknown'
+    assert env.worker.call('cleanup', cleanup)['state'] == 'cleaned'
+    assert not (env.root / f'data/orders/{env.order}').exists()
+
+
+def test_restart_during_failed_cleanup_never_revalidates_closed_account(env):
+    login(env)
+    cleanup = request(env)
+    with patch.object(env.worker, '_remove', side_effect=OSError('cannot delete')):
+        env.worker.call('cleanup', cleanup)
+    env.worker.close()
+    before = env.runner.calls
+    env.worker = Coordinator(env.root / 'data', env.root / 'published', env.runner)
+    assert env.runner.calls == before
+    assert env.worker.call('status', {'order_id': env.order})['state'] == 'unknown'
+    assert env.worker.call('cleanup', cleanup)['state'] == 'cleaned'
+
+
+def test_restart_does_not_trust_saved_authorization(env):
+    login(env)
+    env.worker.close()
+    env.runner.fail_check = True
+    env.worker = Coordinator(env.root / 'data', env.root / 'published', env.runner)
+    result = wait(env, {'failed'})
+    assert result['error_code'] == 'auth_required'
+    assert result['auth_expires_at'] is None
+
+
+def test_cached_download_rebind_and_publication_exact_selection(env):
+    login(env)
+    first, second = uid(), uid()
+    with patch('ownapps_worker.service.shutil.disk_usage', return_value=type('Disk', (), {'free': 100 * 1024**3})()):
+        env.worker.call('download', request(env, application_id=first, app_store_id=123))
+        wait(env, {'verified'})
+        env.worker.thread.join(1)
+        before = env.runner.calls
+        result = env.worker.call('download', request(env, application_id=second, app_store_id=123))
+    assert before == env.runner.calls
+    selected = next(app for app in result['applications'] if app['id'] == second)
+    publication = request(env, applications=[selected])
+    env.worker.call('prepare', publication)
+    result = wait(env, {'prepared'})
+    env.worker.thread.join(1)
+    assert [app['id'] for app in result['applications']] == [second]
+    assert [app['id'] for app in env.worker.call('status', publication)['applications']] == [second]
+
+
+def test_auth_cleanup_preserves_verified_and_published_files(env):
+    login(env)
+    app = uid()
+    with patch('ownapps_worker.service.shutil.disk_usage', return_value=type('Disk', (), {'free': 100 * 1024**3})()):
+        env.worker.call('download', request(env, application_id=app, app_store_id=123))
+    result = wait(env, {'verified'})
+    env.worker.thread.join(1)
+    env.worker.call('prepare', request(env, applications=result['applications']))
+    wait(env, {'prepared'})
+    env.worker.thread.join(1)
+    req = request(env)
+    assert env.worker.call('auth_cleanup', req)['state'] == 'auth_required'
+    assert env.worker.call('auth_cleanup', req)['state'] == 'auth_required'
+    assert (env.root / f'published/{env.order}/{app}.ipa').exists()
+    assert not (env.root / f'data/orders/{env.order}/auth').exists()
+
+
+def test_completed_tombstones_pruned_after_30_days_pending_kept(env):
+    login(env)
+    env.worker.call('cleanup', request(env))
+    pending = uid()
+    env.worker.data['closed'][pending] = {'complete': False, 'closed_at': 0, 'generation': 1}
+    env.worker.clock = lambda: time.time() + 31 * 86400
+    with env.worker.lock:
+        env.worker._prune()
+    assert env.order not in env.worker.data['closed']
+    assert pending in env.worker.data['closed']
+
+
+def test_private_api_rejects_missing_auth_and_oversized_input(env):
+    with TestClient(create_worker(env.worker, 't' * 32)) as client:
+        assert client.post('/v1/status', json={'order_id': env.order}).status_code == 401
+        headers = {'Authorization': 'Bearer ' + 't' * 32}
+        assert client.post('/v1/status', headers=headers, content='x' * 16385).status_code == 413
+        assert client.post('/v1/status', headers=headers, json={'order_id': env.order}).json()['state'] == 'idle'
+
+
+def test_deadline_with_fake_clock(env):
+    now = [1000.0]
+    env.worker.close()
+    env.worker = Coordinator(env.root / 'data', env.root / 'published', env.runner, clock=lambda: now[0])
+    req = request(env, account='person@example.test', password='secret', deadline=1010)
+    env.worker.call('login', req)
+    wait(env, {'awaiting_2fa'})
+    now[0] = 1011
+    assert wait(env, {'failed'})['error_code'] == 'timed_out'

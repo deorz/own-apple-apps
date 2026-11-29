@@ -10,8 +10,8 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from worker.runner import BridgeRunner, WorkerFailure
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'src'))
+from ownapps_worker.runner import BridgeRunner, WorkerFailure
 
 assert os.getpid() == 1, 'This regression must exercise the real PID1 parent'
 with tempfile.TemporaryDirectory() as directory:
@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as directory:
         frames.extend(data)
         return data
 
-    with patch('worker.runner.os.read', capture_protocol):
+    with patch('ownapps_worker.runner.os.read', capture_protocol):
         try:
             BridgeRunner('/usr/local/bin/ipatool-bridge', key).run(
                 'check',
