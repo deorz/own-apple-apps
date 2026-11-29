@@ -17,9 +17,24 @@ make check       # full gate: ruff + mypy + pytest
 
 ```
 src/ownapps/        # app process: domain → services → infra → web
-src/ownapps_worker/ # worker process (ipatool)
-tests/             # mirrors src
+src/ownapps_worker/ # worker process (drives the Go ipatool bridge)
+worker/bridge/      # Go bridge binary, built and tested in the worker image
+tests/              # mirrors src, plus worker/bridge fixtures
+deploy/             # compose stack: app + worker + nginx (HTTPS, 443 by default)
+integration/        # local e2e stack with a synthetic Apple transport
 ```
 
 Dependencies point inward only: `web → services → domain`; `infra` implements
 what domain declares. The worker is a separate process.
+
+## Deployment
+
+Two images from the repository root: `Dockerfile` (app) and `worker/Dockerfile`
+(worker: Go bridge + `src/ownapps_worker`). Both images run `uv sync --locked
+--no-dev --no-install-project` from `pyproject.toml`/`uv.lock`, so `uv.lock` is
+the single pinned source of runtime dependencies. The ipatool version is pinned
+in `worker/bridge/go.mod`; override it at build time with
+`docker build --build-arg IPATOOL_VERSION=<version> -f worker/Dockerfile .`.
+Stack wiring and host-side environment variables (`OWNAPPS_*`) live in
+`deploy/compose.yaml`; nginx listens on 443 inside the stack and the published
+host port defaults to `OWNAPPS_HTTPS_PORT=443`.

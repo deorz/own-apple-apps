@@ -1,0 +1,7 @@
+# Test-only Apple transport replacement. Production always builds the real bridge.
+services:
+  worker:
+    environment:
+      OWNAPPS_IPATOOL_BRIDGE: /integration/synthetic_bridge.py
+    volumes:
+      - ../integration:/integration:ro

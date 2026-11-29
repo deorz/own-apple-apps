@@ -1,0 +1,9 @@
+.git
+.venv
+__pycache__
+.runtime
+.secrets
+.DS_Store
+docs
+tasks
+integration

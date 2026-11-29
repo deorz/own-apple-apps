@@ -1,0 +1,25 @@
+# Public DEV deployment. Always use the real worker image; no integration override.
+# Compose >= 2.24.4 is required for !override/!reset.
+# Supply the real DEV origin (e.g. https://example.com:8444, the published port) and the
+# verified Linux amd64 images through the host environment before using this overlay.
+name: iphone-ownapps-dev
+services:
+  app:
+    build: !reset null
+    image: ${OWNAPPS_APP_IMAGE:?Set the verified Linux amd64 app image}
+    environment:
+      OWNAPPS_ENV_LABEL: "DEV · реальный Apple-вход"
+    mem_limit: 256m
+    cpus: "0.50"
+    pids_limit: 64
+  worker:
+    build: !reset null
+    image: ${OWNAPPS_WORKER_IMAGE:?Set the verified Linux amd64 worker image}
+    mem_limit: 768m
+    cpus: "1.00"
+    pids_limit: 96
+  nginx:
+    ports: !override ["0.0.0.0:8444:443"]
+    mem_limit: 64m
+    cpus: "0.25"
+    pids_limit: 32

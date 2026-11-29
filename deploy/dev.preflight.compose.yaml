@@ -1,0 +1,4 @@
+# Closed preflight on the deployment host; omit for the authorized public start.
+services:
+  nginx:
+    ports: !override ["127.0.0.1:18444:443"]
