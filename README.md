@@ -38,3 +38,6 @@ in `worker/bridge/go.mod`; override it at build time with
 Stack wiring and host-side environment variables (`OWNAPPS_*`) live in
 `deploy/compose.yaml`; nginx listens on 443 inside the stack and the published
 host port defaults to `OWNAPPS_HTTPS_PORT=443`.
+
+CI (GitHub Actions) runs the gates (`make check`, the frontend behavior test)
+and the Go bridge tests for pushes to master and pull requests.
