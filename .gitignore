@@ -8,3 +8,5 @@ __pycache__/
 .mypy_cache/
 .pytest_cache/
 dist/
+worker/bridge/ipatool-bridge
+deploy/compose.edge.yaml

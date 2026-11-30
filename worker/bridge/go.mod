@@ -5,7 +5,7 @@ go 1.26.11
 require (
 	github.com/byteness/keyring v1.9.0
 	github.com/juju/persistent-cookiejar v1.0.0
-	github.com/majd/ipatool/v2 v2.7.1-0.20261108134110-72c47d538b72
+	github.com/majd/ipatool/v2 v2.8.1
 	golang.org/x/sys v0.48.0
 )
 
